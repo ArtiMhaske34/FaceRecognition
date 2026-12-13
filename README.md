@@ -1,191 +1,113 @@
-# 🧠 FaceSecure: AI-Based Facial Recognition & Liveness Detection System
+# FaceSecure
 
-## 📖 Overview
-**FaceSecure** is an advanced AI-driven facial recognition and liveness detection system built using **FastAPI**, **InsightFace (ArcFace)**, and **MediaPipe**. It enables secure face-based authentication by ensuring the detected face is real and live, not a static image or spoof.
+FaceSecure is a face recognition and attendance prototype by **Arti Mhaske & Team (2025)**. It uses InsightFace to match a face against enrolled identities and MediaPipe to look for blinks and movement across video frames.
 
-The system supports face registration, recognition, liveness verification, and attendance logging through a simple REST API or web interface.
+The [webcam notebook](Interactive-1.ipynb) explores recognition in a live video loop. The [FastAPI application](app.py) accepts images over HTTP and records recognition attempts. They use different matching rules and liveness checks.
 
----
+## Compare the two implementations
 
-## ✨ Key Features
-- Real-time Face Detection & Recognition
-- ArcFace Embedding Extraction for High Accuracy
-- Liveness Detection via Blink & Head Movement
-- User Registration with Image & Embedding Storage
-- JSON-based Attendance Logging
-- FastAPI REST API – lightweight & scalable
-- Works on both PC and Mobile (same Wi-Fi network)
+| Feature | Interactive notebook | FastAPI application |
+| --- | --- | --- |
+| Input | OpenCV webcam stream | One image or an ordered sequence of frames |
+| Enrollment | Requests up to 200 samples per person, then averages and normalizes embeddings | Stores the first detected face from one registration image |
+| Identity matching | Cosine similarity ≥ 0.55 | Euclidean distance ≤ 0.60 on normalized embeddings |
+| Blink detection | Adaptive eye aspect ratio (EAR) threshold at 80% of baseline | Fixed EAR threshold of 0.20 |
+| Liveness rule | Recent blink **or** smoothed face movement above 2 pixels | At least one blink **and** 10 pixels of cumulative nose movement on `/recognize_live` |
+| Face Mesh | Up to 3 faces, sampled every fifth frame | One face per sequence |
+| Runtime | Requests CUDA. Saved runs show CPU execution | ONNX Runtime CPU provider |
+| Output | Webcam overlay with identity and liveness | JSON results, attendance history and webcam stream |
 
----
+**Use `POST /recognize_live` for liveness checks.** The single-image `/detect_face` route sets `isLive` to true whenever it detects a face. It cannot verify a blink from one image.
 
-## 🧩 Project Structure
-```
-FaceSecure/
-│
-├── app.py                    # Main FastAPI backend
-├── embeddings_arcface.pkl    # Stores registered face embeddings
-├── registered_faces/         # Saved user face images
-├── users.json                # Registered user data
-├── attendance.json           # Attendance records
-├── static/
-│   └── index.html            # Optional web interface
-├── register_face.py          # Face registration helper script
-├── requirements.txt          # Dependencies list (note: actual file is Requirements.txt.txt)
-└── README.md                 # Documentation
-```
+## How recognition works
 
----
+1. **Enroll.** InsightFace extracts a 512-dimensional ArcFace embedding. The application saves the normalized vector under the person's name.
+2. **Match.** The API compares a query vector with the enrolled vectors and returns the nearest identity if it falls within the distance threshold. Otherwise it returns `Unknown`.
+3. **Check liveness.** For a sequence, MediaPipe Face Mesh tracks eyelid separation and nose position. The API counts a blink when the eyes reopen and sums the distance the nose travels between frames. For identity matching, it tries the middle frame first and falls back to another frame with a detectable face.
+4. **Record the attempt.** When the API detects a face, it logs the identity, score, liveness result, blink count, movement, timestamp and optional coordinates. This includes unknown identities and failed liveness checks.
 
-## ⚙️ Installation & Setup
+A history entry alone does not confirm attendance. For a positive result, check both a recognized name and `isLive: true` from `/recognize_live`. The returned confidence is a distance-based score, not a probability.
 
-### Requirements
-- Python 3.8 – 3.11
-- pip (Python package manager)
-- Camera access (for registration/recognition)
+## Run the API locally
 
-### Install Dependencies
+Use Python 3.10 and a virtual environment. The application calls `mp.solutions.face_mesh`, so use a MediaPipe build that includes the legacy Solutions API.
+
 ```bash
-pip install -r Requirements.txt.txt
+git clone https://github.com/ArtiMhaske34/FaceRecognition.git
+cd FaceRecognition
+python -m venv .venv
 ```
 
-### 📥 Download ONNX Model File
+Activate with `.\.venv\Scripts\Activate.ps1` in Windows PowerShell or `source .venv/bin/activate` on macOS and Linux.
 
-**Important:** The ONNX model file is required for face recognition but is not included in the repository due to size constraints (166MB).
-
-**Download the model:**
-- **File Name:** `w600k_r50.onnx` 
-- **Size:** ~166MB
-- **Download Link:** (https://drive.google.com/file/d/18NZd21VKdSWMw9VacqvRenmTR3bBTcef/view?usp=sharing)
-
-**Setup Instructions:**
-1. Download the ONNX model from the link above
-2. Place the `.onnx` file in the project root directory (same folder as `app.py`)
-3. Ensure the filename matches the one specified in your code
-
-### Sample `Requirements.txt.txt`
-```txt
-fastapi
-uvicorn
-opencv-python
-insightface
-mediapipe
-numpy
-pillow
-requests
-python-multipart
-pydantic
-```
-
----
-
-## 🚀 Running the Backend
-
-Navigate to the project folder:
 ```bash
-cd FaceSecure
+python -m pip install -r Requirements.txt.txt "mediapipe==0.10.21" requests
+python -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
-### For Laptop Only (Local Access)
+InsightFace needs its model pack available locally and may download it on first use. The API initializes `FaceAnalysis` directly. Placing a standalone model file in the project root does not select it for inference.
+
+Open [Swagger UI](http://127.0.0.1:8000/docs) to inspect the routes. To enroll yourself, run the [registration helper](register_face.py) from a second terminal with the same environment active.
+
 ```bash
-uvicorn app:app --reload
-```
-Open your browser: `http://localhost:8000`
-
-### For Mobile + Laptop (Same Wi-Fi Network)
-```bash
-uvicorn app:app --reload --host 0.0.0.0 --port 8000
-```
-Open your browser:
-- On PC: `http://localhost:8000`
-- On Mobile (same Wi-Fi): `http://<your-IPv4-address>:8000`
-
----
-
-## 👤 Registering a New Face
-
-Run the registration script to enroll a new user:
-```bash
-py register_face.py
+python register_face.py
 ```
 
-**Steps:**
-1. Webcam window opens
-2. Press **SPACE** to capture your face
-3. Enter your name
-4. The system saves your image and updates `embeddings_arcface.pkl`
+Press **Space** to capture a webcam image and enter your name when prompted. Use one person per frame for enrollment and live recognition.
 
----
+## API reference
 
-## 🔍 API Endpoints
+| Method | Route | Purpose |
+| --- | --- | --- |
+| POST | `/register` | Enroll with `name` and `image_base64` |
+| POST | `/recognize_face` | Match a single `image` and return the distance when a face is found |
+| POST | `/detect_face` | Legacy single-image recognition with a fixed live flag on detection |
+| POST | `/recognize_live` | Analyze an ordered `images` array and optional `location` with `lat` and `lon` |
+| GET | `/history` | Read the latest 50 attendance attempts, newest first |
+| GET | `/video_feed` | Stream the server's webcam |
+| GET | `/` | Serve `static/index.html` when present or return API status |
 
-Once registered, the backend automatically recognizes known users through these endpoints:
+### Try a live recognition request
 
-- `/detect_face` → Recognition API
-- `/recognize_live` → Recognition + Liveness detection
-- `/video_feed` → Live preview stream
-- `/history` → View recent recognition logs
+Capture a sequence of one consenting participant blinking and moving slightly. Save the frames as sequentially numbered JPEG files such as `frames/001.jpg` and `frames/002.jpg`. Include open, closed and reopened eyes.
 
----
+```python
+from base64 import b64encode
+from pathlib import Path
 
-## 🧠 Tech Stack
+import requests
 
-| Component              | Technology                      |
-| ---------------------- | ------------------------------- |
-| **Backend**            | FastAPI                         |
-| **Face Recognition**   | InsightFace (ArcFace model)     |
-| **Liveness Detection** | MediaPipe Face Mesh             |
-| **Frontend**           | Static HTML/JS (optional)       |
-| **Storage**            | Pickle + JSON                   |
-| **API Testing**        | Postman / Browser / Android App |
+frames = sorted(Path("frames").glob("*.jpg"))
+if not frames:
+    raise SystemExit("Add sequentially numbered JPEGs to frames/ first.")
 
----
+images = [b64encode(path.read_bytes()).decode("ascii") for path in frames]
+response = requests.post(
+    "http://127.0.0.1:8000/recognize_live",
+    json={"images": images},
+    timeout=60,
+)
+response.raise_for_status()
+print(response.json())
+```
 
-## 📱 Mobile Access
+Look for `name`, `isLive`, `blinks` and `movement` in the response. A recognized person can still fail the liveness check.
 
-To run the app on your mobile browser (same Wi-Fi):
+## Notebook experiments
 
-1. Find your IPv4 address using:
-   ```bash
-   ipconfig
-   ```
-   Example: `192.168.1.116`
+The notebook uses the Buffalo_L model pack, OpenCV, NumPy, MediaPipe, psutil and GPUtil. Install Jupyter and GPUtil separately if you plan to run it. Review cells before execution. One maintenance cell deletes an enrolled user's images and embedding, and the monitoring code assumes an NVIDIA GPU is available.
 
-2. Run FastAPI:
-   ```bash
-   uvicorn app:app --host 0.0.0.0 --port 8000
-   ```
+The recognition loop halves both frame dimensions, reducing input pixel count by **75%**. It runs Face Mesh every fifth frame, making **80% fewer Face Mesh calls** than processing every frame. These figures describe the workload. They do not measure end-to-end speed or accuracy.
 
-3. Open on your phone:
-   ```
-   http://192.168.1.116:8000
-   ```
+### Separate model compression experiment
 
----
+Dynamic INT8 quantization reduced the local ArcFace ONNX file from **174.38 MB to 43.79 MB**, a **74.9% reduction** in file size. The [original recognition model](https://drive.google.com/file/d/18NZd21VKdSWMw9VacqvRenmTR3bBTcef/view?usp=sharing) is available separately. The saved notebook logs show the original model. Inference speed and accuracy after quantization remain unverified.
 
-## 🔒 Security Notes
+A separate React Native and Expo attendance prototype used FastAPI and Firebase Firestore. The application documented here uses local files and requires no Firebase configuration.
 
-- Face embeddings are stored locally in `embeddings_arcface.pkl`
-- Registered face images are stored under `registered_faces/`
-- No external cloud storage is used (fully offline support)
-- Optionally integrable with SQL or Firebase in future versions
+## Data handling and limitations
 
----
-
-## 👩‍💻 Author
-
-**Developed by:** Arti Mhaske & Team  
-**Project Title:** FaceSecure – AI-Based Facial Recognition & Liveness Detection  
-**Year:** 2025
-
----
-
-## 🏁 Future Enhancements
-
-- Cloud database integration (Firebase / PostgreSQL)
-- Android & Web App synchronization
-- Multi-face recognition in real-time video streams
-- Role-based authentication (Admin / User)
-- Dashboard analytics for attendance tracking
-
----
-
+- Keep `registered_faces/`, `embeddings_arcface.pkl`, `users.json` and `attendance.json` private. They can contain biometric data, names, timestamps and coordinates. Only load pickle files you trust.
+- The notebook and API use the same embedding filename. Use separate working copies when comparing enrollment methods.
+- Run locally with consenting participants. The API exposes registration, history and webcam routes without authentication.
+- Blink and motion checks are experimental. Camera movement can affect the result, and replay resistance has not been established. Evaluate with labeled genuine and spoof attempts before relying on the system for access decisions.
